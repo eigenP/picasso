@@ -35,6 +35,20 @@ py-spy = "^0.3"
 scikit-image = ">=0.20"
 viztracer = "^0.15.6"
 joblib = "^1.2.0"
+marimo = ">=0.10"
+matplotlib = ">=3.8"
+pandas = ">=2.0"
+pytest = ">=8.0"
+
+[dependency-groups]
+dev = [
+    "marimo>=0.10",
+    "matplotlib>=3.8",
+    "pandas>=2.0",
+    "pytest>=8.0",
+    "scikit-image>=0.20",
+    "pooch>=1.7",
+]
 
 [build-system]
 requires = ["poetry-core>=1.0.0"]
