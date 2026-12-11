@@ -57,6 +57,13 @@ Export a standalone static HTML report:
 marimo export html benchmarks/report.py -o benchmarks/results/benchmark_report.html
 ```
 
+## Running via GitHub Actions
+
+An opt-in CI workflow is provided at [`.github/workflows/benchmarks.yml`](../.github/workflows/benchmarks.yml) (without running on every commit):
+
+- **On a Pull Request:** Add the `run-benchmarks` label to trigger the 7-suite runner (`benchmark_results.json`), generate the Markdown summary (`benchmarks/summarize.py`), export the static Marimo HTML report (`benchmark_report.html`), upload all outputs as workflow artifacts, and post the summary table as a PR comment.
+- **Manually (`workflow_dispatch`):** Once on `master`, run the `benchmarks` workflow from the GitHub Actions tab (optionally specifying `suites` or a `pr_number` to comment on).
+
 ## Benchmark Suites
 
 1. **`suite_1_bleedthrough_sweep`** — Sweeps 2-channel mixing strengths from identity (`0.00`) to extreme (`0.80 / 0.75`), comparing library default `quantile=0.95` vs `quantile=0.0`.

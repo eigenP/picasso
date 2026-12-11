@@ -1,0 +1,137 @@
+name: benchmarks
+
+on:
+  workflow_dispatch:
+    inputs:
+      suites:
+        description: "Space-separated suite names to run (or 'all')"
+        required: false
+        default: "all"
+        type: string
+      pr_number:
+        description: "Optional PR number to comment benchmark summary onto"
+        required: false
+        default: ""
+        type: string
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  benchmark:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'run-benchmarks'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install uv
+        run: pip install uv
+
+      - name: Install package and benchmark dependencies
+        run: |
+          uv pip install --system .
+          uv pip install --system marimo matplotlib pandas pytest scikit-image pooch
+
+      - name: Run synthetic benchmarks
+        id: run_bench
+        env:
+          MPLBACKEND: Agg
+          SUITES: ${{ inputs.suites || 'all' }}
+        run: |
+          set -o pipefail
+          # shellcheck disable=SC2086
+          python3 benchmarks/run_benchmarks.py --suites $SUITES 2>&1 | tee /tmp/bench_run.log
+
+      - name: Generate Markdown summary
+        id: summarize
+        if: always()
+        run: |
+          if [ -f benchmarks/results/benchmark_results.json ]; then
+            python3 benchmarks/summarize.py benchmarks/results/benchmark_results.json \
+              --output benchmarks/results/benchmark_summary.md \
+              --title "Picasso Synthetic Benchmarks (${GITHUB_SHA::7})"
+            cat benchmarks/results/benchmark_summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Export static Marimo HTML report
+        id: export_marimo
+        if: success() && (github.event_name != 'workflow_dispatch' || inputs.suites == '' || inputs.suites == 'all')
+        env:
+          MPLBACKEND: Agg
+        run: |
+          set -o pipefail
+          marimo export html benchmarks/report.py -o benchmarks/results/benchmark_report.html 2>&1 | tee /tmp/marimo_export.log
+          test -s benchmarks/results/benchmark_report.html
+          ls -lh benchmarks/results/benchmark_report.html
+
+      - name: Upload benchmark artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: picasso-benchmarks-${{ github.run_id }}-${{ github.sha }}
+          if-no-files-found: ignore
+          path: |
+            benchmarks/results/benchmark_results.json
+            benchmarks/results/benchmark_report.html
+            benchmarks/results/benchmark_summary.md
+
+      - name: Post summary to Pull Request
+        if: always() && (github.event_name == 'pull_request' || inputs.pr_number != '')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          OUTCOME_BENCH: ${{ steps.run_bench.outcome }}
+          OUTCOME_EXPORT: ${{ steps.export_marimo.outcome }}
+        run: |
+          : > /tmp/pr_comment.md
+          if [ -f benchmarks/results/benchmark_summary.md ]; then
+            cat benchmarks/results/benchmark_summary.md >> /tmp/pr_comment.md
+          else
+            echo "## Picasso Synthetic Benchmarks (${GITHUB_SHA::7})" >> /tmp/pr_comment.md
+            echo "" >> /tmp/pr_comment.md
+            echo "Benchmark run did not produce \`benchmark_results.json\` (status: \`$OUTCOME_BENCH\`)." >> /tmp/pr_comment.md
+          fi
+
+          {
+            echo ""
+            echo "---"
+            echo "- **Benchmark Run:** \`$OUTCOME_BENCH\`"
+            echo "- **Marimo HTML Export:** \`$OUTCOME_EXPORT\`"
+            echo "- **Actions Run & Artifacts:** $RUN_URL"
+          } >> /tmp/pr_comment.md
+
+          if [ "$OUTCOME_BENCH" = "failure" ] && [ -f /tmp/bench_run.log ]; then
+            {
+              echo ""
+              echo "<details><summary>Benchmark Error Log Tail</summary>"
+              echo ""
+              echo '```text'
+              tail -n 80 /tmp/bench_run.log
+              echo '```'
+              echo "</details>"
+            } >> /tmp/pr_comment.md
+          fi
+
+          if [ "$OUTCOME_EXPORT" = "failure" ] && [ -f /tmp/marimo_export.log ]; then
+            {
+              echo ""
+              echo "<details><summary>Marimo Export Error Log Tail</summary>"
+              echo ""
+              echo '```text'
+              tail -n 80 /tmp/marimo_export.log
+              echo '```'
+              echo "</details>"
+            } >> /tmp/pr_comment.md
+          fi
+
+          gh pr comment "$PR_NUMBER" --body-file /tmp/pr_comment.md
