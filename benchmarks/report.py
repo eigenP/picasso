@@ -402,7 +402,7 @@ def _(mo, pd, plt, suites):
     _true_m10 = _sub_g["effective_m10"].tolist()
     _axes3[2].plot(_true_m10, _est_m10, marker="o", linewidth=2, color="#9467bd", label="Estimated -U[1,0]")
     _axes3[2].plot([0, max(_true_m10)], [0, max(_true_m10)], "k--", linewidth=1, label="Ideal (y = x)")
-    _axes3[2].axhline(1.0, color="#d62728", linestyle=":", linewidth=1.5, label="Hardcoded upper_bound=1.0")
+    _axes3[2].axhline(1.0, color="#d62728", linestyle=":", linewidth=1.5, label="Reference y = 1.0")
     _axes3[2].set_title("3c: Detector Gain Mismatch (M_eff > 1.0)")
     _axes3[2].set_xlabel("Effective Bleed M_eff[1, 0]")
     _axes3[2].set_ylabel("Recovered -U[1, 0]")
@@ -516,7 +516,7 @@ def _(make_fluorophore_panel, mo, np, pd, plt, suites):
     _mats_c4 = [
         (np.array(_row_c4["M_true"]), "M_true (4-ch Stokes)", "YlOrRd", (0.0, 1.0)),
         (np.array(_row_c4["U_true"]), "U_true = row_norm(M^-1)\n(Has positive off-diagonals!)", "RdBu_r", (-0.6, 0.6)),
-        (np.array(_row_c4["U_est"]), "U_est (clamped <= 0)", "RdBu_r", (-0.6, 0.6)),
+        (np.array(_row_c4["U_est"]), "U_est", "RdBu_r", (-0.6, 0.6)),
         (np.array(_row_c4["R"]), "Residual R = row_norm(U_est @ M)", "RdBu_r", (-0.4, 0.4)),
     ]
     _fig5_mat, _ax_m = plt.subplots(1, 4, figsize=(15, 4.0))
@@ -606,7 +606,7 @@ def _(mo, pd, plt, suites):
     # 6c: uint16 saturation +/- downscaling
     for _ds in sorted(_df6_sat["downscale"].unique()):
         _sub = _df6_sat[_df6_sat["downscale"] == _ds].sort_values("saturation_fraction")
-        _lbl = "No downscale (uint16 masked)" if int(_ds) == 1 else "downscale=2 (float64 bypasses mask)"
+        _lbl = "No downscale (uint16 masked)" if int(_ds) == 1 else "downscale=2"
         _axes6[1, 0].plot(
             _sub["saturation_fraction"] * 100.0,
             _sub["residual_crosstalk_mae"],
