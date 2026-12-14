@@ -167,7 +167,7 @@ def _filter_extreme_outliers(
     keep = np.ones(n_samples, dtype=bool)
     for c in range(n_channels):
         vals = pixels[c]
-        q_lo, q_hi = np.percentile(vals, [0.5, 99.5])
+        q_lo, q_hi = np.percentile(vals, [0.1, 99.9])
         span = float(q_hi - q_lo)
         if span <= 0.0:
             continue
@@ -177,7 +177,7 @@ def _filter_extreme_outliers(
         if np.any(outliers_hi) and not np.all(outliers_hi):
             non_out_max = float(np.max(vals[~outliers_hi]))
             out_min = float(np.min(vals[outliers_hi]))
-            if (out_min - float(q_lo)) >= 2.0 * max(non_out_max - float(q_lo), 0.0):
+            if (out_min - float(q_lo)) >= 3.0 * max(non_out_max - float(q_lo), 0.0):
                 keep &= ~outliers_hi
 
         lo_thresh = float(q_lo) - 3.0 * span
@@ -185,7 +185,7 @@ def _filter_extreme_outliers(
         if np.any(outliers_lo) and not np.all(outliers_lo):
             non_out_min = float(np.min(vals[~outliers_lo]))
             out_max = float(np.max(vals[outliers_lo]))
-            if (float(q_hi) - out_max) >= 2.0 * max(float(q_hi) - non_out_min, 0.0):
+            if (float(q_hi) - out_max) >= 3.0 * max(float(q_hi) - non_out_min, 0.0):
                 keep &= ~outliers_lo
 
     kept = int(np.sum(keep))
@@ -440,18 +440,6 @@ def regional_mi(x: npt.NDArray, y: npt.NDArray) -> float:
     return h_x + h_y - h_xy
 
 
-def _weighted_std(arr: npt.NDArray, weights: Union[npt.NDArray, None]) -> float:
-    if weights is None:
-        return float(np.std(arr))
-    w_sum = float(np.sum(weights))
-    if w_sum <= 0.0:
-        return float(np.std(arr))
-    mean = float(np.dot(arr, weights) / w_sum)
-    diff = arr - mean
-    var = float(np.dot(diff * diff, weights) / w_sum)
-    return math.sqrt(max(var, 0.0))
-
-
 def minimize_mi(
     x: npt.NDArray,
     y: npt.NDArray,
@@ -470,22 +458,20 @@ def minimize_mi(
 
     x_arr = np.asarray(x, dtype=np.float64).ravel()
     y_arr = np.asarray(y, dtype=np.float64).ravel()
+    if x_arr.size == 0 or y_arr.size == 0:
+        return float(init_alpha)
+
+    if float(x_arr.min()) == float(x_arr.max()) or float(y_arr.min()) == float(y_arr.max()):
+        return float(init_alpha)
+
     w_arr = (
         np.ascontiguousarray(weights, dtype=np.float64).ravel()
         if weights is not None
         else None
     )
 
-    std_x = _weighted_std(x_arr, w_arr)
-    std_y = _weighted_std(y_arr, w_arr)
-    if std_x <= 1e-12 or std_y <= 1e-12:
-        return float(init_alpha)
-
     lb = float(lower_bound)
-    if upper_bound is None:
-        ub = max(2.0, 2.5 * (std_y / std_x))
-    else:
-        ub = float(upper_bound)
+    ub = 1.0 if upper_bound is None else float(upper_bound)
 
     if ub <= lb:
         return float(lb)
@@ -558,7 +544,7 @@ def minimize_mi(
 
 def _project_unmixing_matrix(
     U: npt.NDArray,
-    theo_norm: Union[npt.NDArray, None],
+    theo_mat: Union[npt.NDArray, None],
 ) -> Union[tuple[npt.NDArray, npt.NDArray], None]:
     """Project unmixing matrix U onto the physical manifold of non-negative mixing M >= 0."""
     diag_u = np.diag(U)
@@ -581,13 +567,13 @@ def _project_unmixing_matrix(
     np.fill_diagonal(M_est, 1.0)
     M_est = np.maximum(M_est, 0.0)
 
-    if theo_norm is not None:
+    if theo_mat is not None:
         n_ch = M_est.shape[0]
         for r in range(n_ch):
             for c in range(n_ch):
-                if r != c and theo_norm[r, c] >= 0.0:
-                    if M_est[r, c] > theo_norm[r, c]:
-                        M_est[r, c] = theo_norm[r, c]
+                if r != c and theo_mat[r, c] >= 0.0:
+                    if M_est[r, c] > theo_mat[r, c]:
+                        M_est[r, c] = theo_mat[r, c]
 
     try:
         if np.linalg.cond(M_est) > 1e8:
@@ -662,31 +648,21 @@ def compute_unmixing_matrix(
         saturated_mask=downscaled_sat_mask,
     )
 
+    image_orig = image_flat.copy()
+    image = image_orig
+
     if weights is None:
-        means = np.mean(image_flat, axis=1, keepdims=True)
-        centered = image_flat - means
-        scales = np.std(centered, axis=1)
         n_eff = float(image_flat.shape[1])
     else:
         w_sum = float(np.sum(weights))
-        means = (image_flat @ weights)[:, None] / w_sum
-        centered = image_flat - means
-        scales = np.sqrt(np.maximum(((centered * centered) @ weights) / w_sum, 0.0))
         w_sq = float(np.dot(weights, weights))
         n_eff = (w_sum * w_sum / w_sq) if w_sq > 0.0 else float(image_flat.shape[1])
 
-    scales = np.where(scales > 1e-12, scales, 1.0)
-    image_orig = centered / scales[:, None]
-    image = image_orig
-
-    theo_norm = None
-    if theoretical_mixing_matrix is not None:
-        m_theo = np.asarray(theoretical_mixing_matrix, dtype=np.float64)
-        theo_norm = np.ones((n_channels, n_channels), dtype=float)
-        for r in range(n_channels):
-            for c in range(n_channels):
-                if r != c:
-                    theo_norm[r, c] = float(m_theo[r, c]) * (scales[c] / scales[r])
+    theo_mat = (
+        np.asarray(theoretical_mixing_matrix, dtype=np.float64)
+        if theoretical_mixing_matrix is not None
+        else None
+    )
 
     # Adaptive binning based on effective sample size
     optimal_bins = int(100 * (max(n_eff, 1.0) / 100_000.0) ** (1 / 3))
@@ -733,17 +709,14 @@ def compute_unmixing_matrix(
                     lb = 0.0
 
                 upper_bound = None
-                if theo_norm is not None and theo_norm[row, col] >= 0.0:
-                    lhs = inv_cumul[row, row] - theo_norm[row, col] * inv_cumul[col, row]
-                    rhs = theo_norm[row, col] * inv_cumul[col, col] - inv_cumul[row, col]
-                    if theo_norm[row, col] == 0.0 or (lhs > 1e-12 and rhs <= 1e-12):
+                if theo_mat is not None and theo_mat[row, col] >= 0.0:
+                    lhs = inv_cumul[row, row] - theo_mat[row, col] * inv_cumul[col, row]
+                    rhs = theo_mat[row, col] * inv_cumul[col, col] - inv_cumul[row, col]
+                    if theo_mat[row, col] == 0.0 or (lhs > 1e-12 and rhs <= 1e-12):
                         upper_bound = 0.0
                     elif lhs > 1e-12:
                         rem = rhs / lhs
-                        upper_bound = min(
-                            rem / max(float(step_mult), 1e-6),
-                            max(2.5, 2.5 * rem),
-                        )
+                        upper_bound = min(rem / max(float(step_mult), 1e-6), 1.0)
 
                 coef = minimize_mi(
                     image[col],
@@ -764,7 +737,7 @@ def compute_unmixing_matrix(
         delta = mat - np.eye(n_channels)
         for step_scale in (1.0, 0.5, 0.25, 0.125):
             cand_mat = np.eye(n_channels) + step_scale * delta
-            projected = _project_unmixing_matrix(cand_mat @ mat_cumul, theo_norm)
+            projected = _project_unmixing_matrix(cand_mat @ mat_cumul, theo_mat)
             if projected is not None:
                 break
 
@@ -774,7 +747,7 @@ def compute_unmixing_matrix(
         U_proj, A_proj = projected
 
         # Terminate when projection clamps all proposed updates (avoids bound stalls)
-        if np.allclose(U_proj, mat_cumul, atol=1e-6, rtol=1e-5):
+        if np.allclose(U_proj, mat_cumul, atol=1e-5, rtol=1e-4):
             break
 
         mat_cumul = U_proj
@@ -788,13 +761,10 @@ def compute_unmixing_matrix(
     if not mats:
         mats.append(np.eye(n_channels, dtype=float))
 
-    scale_ratio = scales[:, None] / scales[None, :]
-    mats_out = [m * scale_ratio for m in mats]
-
     if return_iters:
-        return np.stack(mats_out)
+        return np.stack(mats)
     else:
-        return mats_out[-1]
+        return mats[-1]
 
 
 def apply_unmixing_matrix(
