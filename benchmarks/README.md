@@ -57,12 +57,12 @@ Export a standalone static HTML report:
 marimo export html benchmarks/report.py -o benchmarks/results/benchmark_report.html
 ```
 
-## Running via GitHub Actions
+## Running via GitHub Actions (Manual Trigger Only)
 
-An opt-in CI workflow is provided at [`.github/workflows/benchmarks.yml`](../.github/workflows/benchmarks.yml) (without running on every commit):
+A manual-only workflow is provided at [`.github/workflows/benchmarks.yml`](../.github/workflows/benchmarks.yml) (`workflow_dispatch` only — never runs automatically on pushes or PRs):
 
-- **On a Pull Request:** Add the `run-benchmarks` label to trigger the 7-suite runner (`benchmark_results.json`), generate the Markdown summary (`benchmarks/summarize.py`), export the static Marimo HTML report (`benchmark_report.html`), upload all outputs as workflow artifacts, and post the summary table as a PR comment.
-- **Manually (`workflow_dispatch`):** Once on `master`, run the `benchmarks` workflow from the GitHub Actions tab (optionally specifying `suites` or a `pr_number` to comment on).
+- Trigger the **benchmarks** workflow manually from the GitHub Actions tab (or via `gh workflow run benchmarks.yml`), optionally specifying `suites` (e.g., `all` or specific suite names) or a `pr_number` to post the Markdown summary onto.
+- Uploads `benchmark_results.json`, `benchmark_report.html` (static Marimo export when running all suites), and `benchmark_summary.md` as workflow artifacts.
 
 ## Benchmark Suites
 
