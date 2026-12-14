@@ -716,34 +716,34 @@ def compute_unmixing_matrix(
                 if row == col:
                     continue
 
-                # Exact Sherman-Morrison lower bound keeping implied mixing M_est >= 0
-                col_r = inv_cumul[:, row]
-                pos = col_r > 1e-12
-                if np.any(pos):
-                    lb = -float(np.min(inv_cumul[pos, col] / col_r[pos]))
-                    if inv_cumul[col, row] > 1e-12:
-                        lb = max(
-                            lb, -0.95 * float(inv_cumul[col, col] / inv_cumul[col, row])
-                        )
+                # Exact Sherman-Morrison lower bound keeping implied mixing M_est >= 0 (for C >= 3 cascades)
+                if n_channels >= 3:
+                    col_r = inv_cumul[:, row]
+                    pos = col_r > 1e-12
+                    if np.any(pos):
+                        lb = -float(np.min(inv_cumul[pos, col] / col_r[pos]))
+                        if inv_cumul[col, row] > 1e-12:
+                            lb = max(
+                                lb, -0.95 * float(inv_cumul[col, col] / inv_cumul[col, row])
+                            )
+                    else:
+                        lb = 0.0
+                    lb = min(lb, 0.0)
                 else:
                     lb = 0.0
-                lb = min(lb, 0.0)
 
                 upper_bound = None
-                if theo_norm is not None:
-                    ub_limit = float("inf")
-                    for k in range(n_channels):
-                        if k == col or theo_norm[k, col] < 0.0:
-                            continue
-                        lhs = inv_cumul[k, row] - theo_norm[k, col] * inv_cumul[col, row]
-                        rhs = theo_norm[k, col] * inv_cumul[col, col] - inv_cumul[k, col]
-                        if lhs > 1e-12:
-                            ub_limit = min(ub_limit, max(0.0, rhs / lhs))
-                        elif lhs < -1e-12:
-                            lb = max(lb, rhs / lhs)
-                    lb = min(lb, 0.0)
-                    if math.isfinite(ub_limit):
-                        upper_bound = ub_limit
+                if theo_norm is not None and theo_norm[row, col] >= 0.0:
+                    lhs = inv_cumul[row, row] - theo_norm[row, col] * inv_cumul[col, row]
+                    rhs = theo_norm[row, col] * inv_cumul[col, col] - inv_cumul[row, col]
+                    if theo_norm[row, col] == 0.0 or (lhs > 1e-12 and rhs <= 1e-12):
+                        upper_bound = 0.0
+                    elif lhs > 1e-12:
+                        rem = rhs / lhs
+                        upper_bound = min(
+                            rem / max(float(step_mult), 1e-6),
+                            max(2.5, 2.5 * rem),
+                        )
 
                 coef = minimize_mi(
                     image[col],

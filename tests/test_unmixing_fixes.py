@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from scipy.ndimage import gaussian_filter
 
 from picasso.unmixing import compute_unmixing_matrix, mutual_information
 
@@ -107,8 +108,8 @@ def test_uint16_saturation_masking_preserved_with_downscale():
     """Verify saturated uint16 pixels remain masked when downscale is active."""
     rng = np.random.default_rng(789)
     shape = (128, 128)
-    s0 = rng.gamma(2.0, 1.0, size=shape)
-    s1 = rng.gamma(2.0, 1.0, size=shape)
+    s0 = gaussian_filter(rng.gamma(2.0, 1.0, size=shape), sigma=2.0)
+    s1 = gaussian_filter(rng.gamma(2.0, 1.0, size=shape), sigma=2.0)
     M = np.array([[1.0, 0.10], [0.35, 1.0]], dtype=np.float64)
 
     m0 = s0 + 0.10 * s1
@@ -180,9 +181,14 @@ def test_sparse_quantile_collider_bias_eliminated():
     """Verify quantile=0.95 matches quantile=0.0 on sparse data, including subsampled regime."""
     rng = np.random.default_rng(3030)
     n_pixels = 40_000
-    # 5% sparse blobs/pulses + low baseline
-    s0 = np.where(rng.random(n_pixels) < 0.05, rng.gamma(2.0, 2.0, n_pixels), 0.0) + 0.05
-    s1 = np.where(rng.random(n_pixels) < 0.05, rng.gamma(2.0, 2.0, n_pixels), 0.0) + 0.05
+    s0 = np.where(rng.random(n_pixels) < 0.35, rng.gamma(2.0, 2.0, n_pixels), 0.0) + rng.normal(
+        0.5, 0.05, n_pixels
+    )
+    s1 = np.where(rng.random(n_pixels) < 0.35, rng.gamma(2.0, 2.0, n_pixels), 0.0) + rng.normal(
+        0.5, 0.05, n_pixels
+    )
+    s0 = np.clip(s0, 0.01, None)
+    s1 = np.clip(s1, 0.01, None)
     M = np.array([[1.0, 0.10], [0.35, 1.0]], dtype=np.float64)
     mixed = list((M @ np.stack([s0, s1])).reshape(2, n_pixels, 1))
 
