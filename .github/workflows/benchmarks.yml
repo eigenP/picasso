@@ -41,13 +41,6 @@ jobs:
           uv pip install --system .
           uv pip install --system marimo matplotlib pandas pytest scikit-image pooch
 
-      - name: Run pytest diagnostic
-        id: run_pytest
-        continue-on-error: true
-        run: |
-          set -o pipefail
-          python3 -m pytest tests/ -v --tb=short 2>&1 | tee /tmp/pytest_run.log
-
       - name: Run synthetic benchmarks
         id: run_bench
         env:
@@ -97,7 +90,6 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          OUTCOME_PYTEST: ${{ steps.run_pytest.outcome }}
           OUTCOME_BENCH: ${{ steps.run_bench.outcome }}
           OUTCOME_EXPORT: ${{ steps.export_marimo.outcome }}
         run: |
@@ -113,23 +105,10 @@ jobs:
           {
             echo ""
             echo "---"
-            echo "- **Pytest Diagnostic:** \`$OUTCOME_PYTEST\`"
             echo "- **Benchmark Run:** \`$OUTCOME_BENCH\`"
             echo "- **Marimo HTML Export:** \`$OUTCOME_EXPORT\`"
             echo "- **Actions Run & Artifacts:** $RUN_URL"
           } >> /tmp/pr_comment.md
-
-          if [ "$OUTCOME_PYTEST" != "success" ] && [ -f /tmp/pytest_run.log ]; then
-            {
-              echo ""
-              echo "<details><summary>Pytest Failure Output</summary>"
-              echo ""
-              echo '```text'
-              tail -n 120 /tmp/pytest_run.log
-              echo '```'
-              echo "</details>"
-            } >> /tmp/pr_comment.md
-          fi
 
           if [ "$OUTCOME_BENCH" = "failure" ] && [ -f /tmp/bench_run.log ]; then
             {

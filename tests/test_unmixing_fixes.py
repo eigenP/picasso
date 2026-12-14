@@ -4,9 +4,14 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from scipy.ndimage import gaussian_filter
 
-from picasso.unmixing import compute_unmixing_matrix, mutual_information
+from picasso.unmixing import (
+    _downscale_local_any,
+    _downscale_local_mean,
+    compute_unmixing_matrix,
+    mutual_information,
+    select_representative_pixels,
+)
 
 
 def _normalized_residual(U_est: np.ndarray, M_true: np.ndarray) -> np.ndarray:
@@ -106,22 +111,43 @@ def test_independent_channel_scale_equivariance_and_gain_mismatch():
 
 def test_uint16_saturation_masking_preserved_with_downscale():
     """Verify saturated uint16 pixels remain masked when downscale is active."""
+    # 1. Unit check: single 65535 pixel in one 2x2 block excludes the entire downscaled block
+    img0 = np.full((4, 4), 1_000, dtype=np.uint16)
+    img1 = np.full((4, 4), 2_000, dtype=np.uint16)
+    img0[0, 0] = 65535
+    sat_ds = _downscale_local_any(img0 == 65535, (2, 2))
+    assert sat_ds.shape == (2, 2)
+    assert bool(sat_ds[0, 0]) is True
+    assert int(sat_ds.sum()) == 1
+
+    ds_imgs = [_downscale_local_mean(img0, (2, 2)), _downscale_local_mean(img1, (2, 2))]
+    selected = select_representative_pixels(
+        ds_imgs,
+        quantile=0.0,
+        min_samples=0,
+        saturated_mask=sat_ds,
+    )
+    assert selected.shape[1] == 3
+
+    # 2. End-to-end check on 256x256 (128x128 blocks repeated 2x2) with 5% single-pixel uint16 saturation
     rng = np.random.default_rng(789)
-    shape = (128, 128)
-    s0 = gaussian_filter(rng.gamma(2.0, 1.0, size=shape), sigma=2.0)
-    s1 = gaussian_filter(rng.gamma(2.0, 1.0, size=shape), sigma=2.0)
-    s0 = np.maximum(s0 - float(s0.min()), 0.0)
-    s1 = np.maximum(s1 - float(s1.min()), 0.0)
+    s0_blk = rng.gamma(2.0, 1.0, size=(128, 128)) + 0.1
+    s1_blk = rng.gamma(2.0, 1.0, size=(128, 128)) + 0.1
+    s0 = np.repeat(np.repeat(s0_blk, 2, axis=0), 2, axis=1)
+    s1 = np.repeat(np.repeat(s1_blk, 2, axis=0), 2, axis=1)
     M = np.array([[1.0, 0.10], [0.35, 1.0]], dtype=np.float64)
 
     m0 = s0 + 0.10 * s1
     m1 = 0.35 * s0 + s1
-
-    # Scale into uint16 so only top ~3% across both channels clip to 65535
-    thresh = float(np.quantile(np.maximum(m0, m1), 0.97))
-    scale = 65535.0 / thresh
+    scale = 45_000.0 / max(float(m0.max()), float(m1.max()))
     q0 = np.clip(np.rint(m0 * scale), 0, 65535).astype(np.uint16)
     q1 = np.clip(np.rint(m1 * scale), 0, 65535).astype(np.uint16)
+
+    n_blocks = 128 * 128
+    sat_blocks = rng.choice(n_blocks, size=int(0.05 * n_blocks), replace=False)
+    by = sat_blocks // 128
+    bx = sat_blocks % 128
+    q0[2 * by, 2 * bx] = 65535
 
     U_ds = compute_unmixing_matrix(
         [q0, q1],
