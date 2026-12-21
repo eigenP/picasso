@@ -470,7 +470,7 @@ def _downscale_local_any(mask: npt.NDArray, factors: tuple[int, ...]) -> npt.NDA
 def shannon_entropy(a: npt.NDArray) -> float:
     """
     This runs very often, so we should do our best to make this fast.
-    See 'profiling/shannon-entropy.ipynb' for why this was chosen
+    See 'profiling/shannon_entropy.py' for why this was chosen
     """
     a = np.asarray(a, dtype=np.float64).ravel()
     total = float(a.sum())
