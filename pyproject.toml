@@ -20,8 +20,8 @@ homepage = "https://jonaslab.bwh.harvard.edu"
 packages = [{ include = "picasso", from = "src" }]
 
 [tool.poetry.dependencies]
-python = ">=3.8,<3.14"
-fast-histogram = ">=0.11"
+python = ">=3.8"
+fast-histogram = { version = ">=0.11", markers = "sys_platform != 'emscripten'" }
 numpy = ">=1.24"
 scipy = ">=1.8"
 tqdm = "^4.65"
