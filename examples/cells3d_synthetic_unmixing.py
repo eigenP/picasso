@@ -1,24 +1,19 @@
 # /// script
-# requires-python = ">=3.13"
+# requires-python = ">=3.11"
 # dependencies = [
-#     "marimo>=0.20.2",
-#     "matplotlib==3.10.8",
-#     "numpy==2.4.2",
-#     "picasso",
-#     "scikit-image==0.26.0",
+#     "marimo",
+#     "matplotlib",
+#     "numpy",
+#     "scikit-image",
+#     "tifffile",
+#     "picasso @ git+https://github.com/eigenP/picasso.git@master ; sys_platform != 'emscripten'",
 # ]
-#
-# [tool.uv.sources]
-# picasso = { git = "https://github.com/eigenp/picasso.git" }
 # ///
 
 import marimo
 
 __generated_with = "0.20.2"
-app = marimo.App(
-    css_file="/usr/local/_marimo/custom.css",
-    auto_download=["html"],
-)
+app = marimo.App(auto_download=["html"])
 
 
 @app.cell
@@ -28,17 +23,87 @@ def _():
     return (mo,)
 
 
+@app.cell(hide_code=True)
+async def _(mo):
+    mo.md(
+        """
+        ## Setup
+        Installing `picasso`...
+        """
+    )
+
+    import importlib
+    import sys
+
+    def in_wasm():
+        return sys.platform in ("emscripten", "wasi")
+
+    OWNER, REPO, REF = "eigenP", "picasso", "master"
+    if in_wasm():
+        # micropip installs wheels only, from CORS-enabled hosts: CI publishes
+        # the latest master build to the wasm-wheel branch (build-wasm-wheel.yml)
+        GIT_URL = f"https://raw.githubusercontent.com/{OWNER}/{REPO}/wasm-wheel/picasso-0-py3-none-any.whl"
+    else:
+        GIT_URL = f"git+https://github.com/{OWNER}/{REPO}.git@{REF}"
+
+    def install_local(url):
+        import subprocess, sys, shutil
+
+        if shutil.which("uv"):
+            try:
+                subprocess.check_call([
+                    "uv", "pip", "install",
+                    "--python", sys.executable,
+                    url,
+                ])
+                return
+            except subprocess.CalledProcessError:
+                pass  # fall back to pip
+
+        subprocess.check_call([sys.executable, "-m", "pip", "install", url])
+
+    def local_checkout():
+        # A source checkout or editable install (code outside site-packages) is a
+        # developer's working copy: never replace it with GitHub master. Setting
+        # PICASSO_NO_INSTALL also skips the install.
+        import importlib.util, os
+        if os.environ.get("PICASSO_NO_INSTALL"):
+            return True
+        spec = importlib.util.find_spec("picasso")
+        origin = (spec.origin or "") if spec is not None else ""
+        return bool(origin) and not any(d in origin for d in ("site-packages", "dist-packages"))
+
+    def install_github():
+        if in_wasm():
+            import micropip
+            # also install transitive/runtime packages marimo may not detect
+            return micropip.install([GIT_URL, "scikit-image", "tifffile"])
+        elif local_checkout():
+            print("Using the local picasso checkout; not installing from GitHub.")
+        else:
+            install_local(GIT_URL)
+
+    res = install_github()
+    if res is not None:
+        await res
+
+    # Import via importlib so marimo WASM's static AST scanner does not try to
+    # install the unrelated `Picasso` package from PyPI before setup finishes.
+    _picasso = importlib.import_module("picasso")
+    _unmixing = importlib.import_module("picasso.unmixing")
+    apply_unmixing_matrix = _unmixing.apply_unmixing_matrix
+    compute_unmixing_matrix = _unmixing.compute_unmixing_matrix
+    print("picasso imported from:", _picasso.__file__)
+    return apply_unmixing_matrix, compute_unmixing_matrix
+
+
 @app.cell
 def _():
     import numpy.typing as npt
-    import skimage.data
     from matplotlib import pyplot as plt
     from matplotlib.axes import Axes
     from matplotlib.figure import Figure
     from skimage.util import img_as_float
-
-
-
 
     def plot_two_images(im0: npt.NDArray, im1: npt.NDArray, *, title: str):
         fig, axes = plt.subplots(nrows=1, ncols=2)
@@ -59,73 +124,96 @@ def _():
 
 
 @app.cell
-def _(shutil, urllib, warnings):
-    from pathlib import Path
+def _():
+    import asyncio as _asyncio
+    import os as _os
+    from pathlib import Path as _Path
+    import shutil as _shutil
+    import sys as _sys
+    import urllib.request as _urllib_request
+    import warnings as _warnings
 
-    def ensure_directory(filepath):
-        """
-        Ensures that the directory for the given file path exists.
-        Creates the directory and any necessary parent directories if they do not exist.
+    _IN_WASM = _sys.platform in ("emscripten", "wasi")
 
-        Parameters:
-        - filepath: The path to the file.
-        """
-        path = Path(filepath)
+    def _ensure_directory(filepath):
+        path = _Path(filepath)
         path.parent.mkdir(parents=True, exist_ok=True)
-    
-    def download_file(url: str, dest: Path, chunk: int = 8192) -> Path:
-        """Download url to dest if it doesn't exist yet; returns dest."""
-        dest = Path(dest)
+
+    def _download_file_sync(url: str, dest: _Path, chunk: int = 8192) -> _Path:
+        dest = _Path(dest)
         if dest.exists():
             return dest
 
-        ensure_directory(dest)
-
+        _ensure_directory(dest)
+        part = dest.with_name(dest.name + ".part")
         try:
-            # Try using urllib (Standard Library)
-            with urllib.request.urlopen(url) as response:
-                with open(dest, 'wb') as f:
-                    shutil.copyfileobj(response, f, length=chunk)
-
-        except Exception as e:
-            # Fallback to requests
             try:
-                import requests
+                with _urllib_request.urlopen(url) as response:
+                    with open(part, "wb") as f:
+                        _shutil.copyfileobj(response, f, length=chunk)
+            except Exception as e:
+                try:
+                    import requests
+                except ImportError:
+                    _warnings.warn(
+                        f"Download with urllib failed: {e}. 'requests' library not found."
+                    )
+                    raise e
                 print(f"urllib failed ({e}), falling back to requests...")
                 resp = requests.get(url, stream=True, timeout=30)
                 resp.raise_for_status()
-                with open(dest, "wb") as f:
+                with open(part, "wb") as f:
                     for c in resp.iter_content(chunk_size=chunk):
                         if c:
                             f.write(c)
-            except ImportError:
-                warnings.warn(
-                    f"Download with urllib failed: {e}. 'requests' library not found. "
-                    "Please install it using 'uv pip install requests' and reload the module: "
-                    "import importlib; importlib.reload(eigenp_utils.io)"
-                )
-                raise e
+            _os.replace(part, dest)
+        finally:
+            if part.exists():
+                part.unlink()
 
         return dest
 
-    return (download_file,)
+    async def download_file_async(url: str, dest: _Path, chunk: int = 8192) -> _Path:
+        """Download url to dest if it doesn't exist yet; works natively and in Pyodide."""
+        dest = _Path(dest)
+        if not _IN_WASM:
+            return await _asyncio.to_thread(_download_file_sync, url, dest, chunk)
+        if dest.exists():
+            return dest
+
+        from pyodide.http import pyfetch
+
+        try:
+            response = await pyfetch(url)
+        except Exception as e:
+            raise OSError(
+                f"Fetching {url} failed in the browser ({e}). The server must allow "
+                "cross-origin requests (send an Access-Control-Allow-Origin header)."
+            ) from e
+        if not response.ok:
+            raise OSError(f"Fetching {url} failed with HTTP {response.status}.")
+
+        _ensure_directory(dest)
+        dest.write_bytes(await response.bytes())
+        return dest
+
+    return (download_file_async,)
 
 
 @app.cell
-def _(download_file):
-    url_to_fetch = "https://gitlab.com/scikit-image/data/-/raw/master/cells3d.tif"
-    download_file(url_to_fetch, "./cells3d.tif")
-    return
+async def _(download_file_async):
+    # GitLab's API endpoint sends CORS headers (its /-/raw/ URL does not), so this
+    # also works in the browser; same file as skimage.data.cells3d()
+    url_to_fetch = "https://gitlab.com/api/v4/projects/scikit-image%2Fdata/repository/files/cells3d.tif/raw?ref=master"
+    cells_path = await download_file_async(url_to_fetch, "./cells3d.tif")
+    return (cells_path,)
 
 
 @app.cell
-def _():
+def _(cells_path):
     from skimage.io import imread
-    cells = imread("./cells3d.tif")
-    # Normalize for color projection (it expects floats often or handles it)
-    # The function docs say "Normalize ... if frame_max > frame_min" internally.
-    stack = cells[:, 1, :, :].astype(float)
-    stack = (stack - stack.min()) / (stack.max() - stack.min())
+
+    cells = imread(cells_path)
     return (cells,)
 
 
@@ -136,9 +224,7 @@ def _(cells, img_as_float):
         z = data.shape[0] // 2
         return img_as_float(data[z, ...])
 
-
     initial = get_data()
-
     return (initial,)
 
 
@@ -177,8 +263,7 @@ def _(fig_mixed):
 
 
 @app.cell
-def _(mixed):
-    from picasso.unmixing import compute_unmixing_matrix
+def _(compute_unmixing_matrix, mixed):
     from skimage.transform import downscale_local_mean
 
     mixed_downscaled = downscale_local_mean(mixed, (1, 2, 2))
@@ -191,11 +276,8 @@ def _(mixed):
 
 
 @app.cell
-def _(mixed, np, plot_two_images, unmixing_matrix):
-    from picasso.unmixing import apply_unmixing_matrix
-
-    unmixed = apply_unmixing_matrix(mixed, unmixing_matrix)
-    np.clip(unmixed, 0, 1, out=unmixed)
+def _(apply_unmixing_matrix, mixed, np, plot_two_images, unmixing_matrix):
+    unmixed = [np.clip(ch, 0, 1) for ch in apply_unmixing_matrix(mixed, unmixing_matrix)]
 
     fig_unmixed = plot_two_images(unmixed[0], unmixed[1], title='Unmixed')
     return (fig_unmixed,)

@@ -4,10 +4,121 @@ from typing import Union, Sequence
 
 import numpy as np
 import numpy.typing as npt
-from fast_histogram import histogram2d, histogram1d
+def _histogram1d_numpy(
+    x: npt.NDArray,
+    bins: int,
+    range: tuple[float, float],
+    weights: Union[npt.NDArray, None] = None,
+) -> npt.NDArray:
+    """Pure-NumPy fallback matching fast_histogram.histogram1d half-open [xmin, xmax) binning."""
+    x_arr = np.asarray(x, dtype=np.float64).ravel()
+    n_bins = int(bins)
+    xmin, xmax = float(range[0]), float(range[1])
+    if n_bins <= 0 or xmax <= xmin or x_arr.size == 0:
+        return np.zeros(max(n_bins, 0), dtype=np.float64)
+
+    valid = (x_arr >= xmin) & (x_arr < xmax)
+    if not np.any(valid):
+        return np.zeros(n_bins, dtype=np.float64)
+
+    xv = x_arr[valid]
+    scale = n_bins / (xmax - xmin)
+    idx = ((xv - xmin) * scale).astype(np.intp)
+    in_bounds = (idx >= 0) & (idx < n_bins)
+    if not np.any(in_bounds):
+        return np.zeros(n_bins, dtype=np.float64)
+
+    idx_valid = idx[in_bounds]
+    if weights is None:
+        return np.bincount(idx_valid, minlength=n_bins).astype(np.float64)
+
+    w_arr = np.asarray(weights, dtype=np.float64).ravel()
+    wv = w_arr[valid][in_bounds]
+    return np.bincount(idx_valid, weights=wv, minlength=n_bins).astype(np.float64)
+
+
+def _histogram2d_numpy(
+    x: npt.NDArray,
+    y: npt.NDArray,
+    bins: Union[int, Sequence[int]],
+    range: Sequence[tuple[float, float]],
+    weights: Union[npt.NDArray, None] = None,
+) -> npt.NDArray:
+    """Pure-NumPy fallback matching fast_histogram.histogram2d half-open binning."""
+    x_arr = np.asarray(x, dtype=np.float64).ravel()
+    y_arr = np.asarray(y, dtype=np.float64).ravel()
+    if isinstance(bins, (int, np.integer)):
+        nx = ny = int(bins)
+    else:
+        nx, ny = int(bins[0]), int(bins[1])
+    (xmin, xmax), (ymin, ymax) = (
+        (float(range[0][0]), float(range[0][1])),
+        (float(range[1][0]), float(range[1][1])),
+    )
+    if nx <= 0 or ny <= 0 or xmax <= xmin or ymax <= ymin or x_arr.size == 0:
+        return np.zeros((max(nx, 0), max(ny, 0)), dtype=np.float64)
+
+    valid = (x_arr >= xmin) & (x_arr < xmax) & (y_arr >= ymin) & (y_arr < ymax)
+    if not np.any(valid):
+        return np.zeros((nx, ny), dtype=np.float64)
+
+    xv = x_arr[valid]
+    yv = y_arr[valid]
+    ix = ((xv - xmin) * (nx / (xmax - xmin))).astype(np.intp)
+    iy = ((yv - ymin) * (ny / (ymax - ymin))).astype(np.intp)
+    in_bounds = (ix >= 0) & (ix < nx) & (iy >= 0) & (iy < ny)
+    if not np.any(in_bounds):
+        return np.zeros((nx, ny), dtype=np.float64)
+
+    flat_idx = ix[in_bounds] * ny + iy[in_bounds]
+    if weights is None:
+        hist = np.bincount(flat_idx, minlength=nx * ny).astype(np.float64)
+    else:
+        w_arr = np.asarray(weights, dtype=np.float64).ravel()
+        wv = w_arr[valid][in_bounds]
+        hist = np.bincount(flat_idx, weights=wv, minlength=nx * ny).astype(np.float64)
+    return hist.reshape((nx, ny))
+
+
+def _img_as_float_numpy(
+    image: npt.NDArray, force_copy: bool = False
+) -> npt.NDArray:
+    """Pure-NumPy fallback matching skimage.util.img_as_float dtype scaling."""
+    arr = np.asarray(image)
+    dtype = arr.dtype
+    if dtype.kind == "f":
+        return arr.copy() if force_copy else arr
+    if dtype == np.bool_:
+        return arr.astype(np.float64)
+    if dtype.kind == "u":
+        imax = float(np.iinfo(dtype).max)
+        return arr.astype(np.float64) / imax
+    if dtype.kind == "i":
+        imax = float(np.iinfo(dtype).max)
+        return np.maximum(arr.astype(np.float64) / imax, -1.0)
+    raise ValueError(f"Unsupported image dtype: {dtype}")
+
+
+try:
+    from fast_histogram import histogram1d, histogram2d
+except ImportError:
+    histogram1d = _histogram1d_numpy
+    histogram2d = _histogram2d_numpy
+
 from scipy.optimize import minimize_scalar
-from skimage.util import img_as_float
-from tqdm import tqdm
+
+try:
+    from skimage.util import img_as_float
+except ImportError:
+    img_as_float = _img_as_float_numpy
+
+# tqdm creates a multiprocessing.RLock on init, which marimo's Pyodide WASM
+# process adapter rejects with UnsupportedWasmConcurrencyError.
+if sys.platform in ("emscripten", "wasi"):
+    def tqdm(iterable, *args, **kwargs):
+        return iterable
+else:
+    from tqdm import tqdm
 
 
 def select_representative_pixels(
@@ -359,7 +470,7 @@ def _downscale_local_any(mask: npt.NDArray, factors: tuple[int, ...]) -> npt.NDA
 def shannon_entropy(a: npt.NDArray) -> float:
     """
     This runs very often, so we should do our best to make this fast.
-    See 'profiling/shannon-entropy.ipynb' for why this was chosen
+    See 'profiling/shannon_entropy.py' for why this was chosen
     """
     a = np.asarray(a, dtype=np.float64).ravel()
     total = float(a.sum())
