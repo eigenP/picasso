@@ -80,10 +80,10 @@ def _histogram2d_numpy(
     return hist.reshape((nx, ny))
 
 
-def _img_as_float_numpy(
+def img_as_float(
     image: npt.NDArray, force_copy: bool = False
 ) -> npt.NDArray:
-    """Pure-NumPy fallback matching skimage.util.img_as_float dtype scaling."""
+    """Convert an image array to floating point, matching scikit-image scaling semantics."""
     arr = np.asarray(image)
     dtype = arr.dtype
     if dtype.kind == "f":
@@ -106,11 +106,6 @@ except ImportError:
     histogram2d = _histogram2d_numpy
 
 from scipy.optimize import minimize_scalar
-
-try:
-    from skimage.util import img_as_float
-except ImportError:
-    img_as_float = _img_as_float_numpy
 
 # tqdm creates a multiprocessing.RLock on init, which marimo's Pyodide WASM
 # process adapter rejects with UnsupportedWasmConcurrencyError.

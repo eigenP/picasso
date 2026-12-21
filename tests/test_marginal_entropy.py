@@ -1,17 +1,15 @@
 import time
 import numpy as np
-from skimage.data import cells3d
 from typing import Sequence
 import pytest
 
+from _test_data import make_synthetic_membrane_nuclei
 from picasso.unmixing import compute_unmixing_matrix, apply_unmixing_matrix
+
 
 def generate_test_data() -> tuple[list[np.ndarray], np.ndarray]:
     """Generate biologically realistic mixed data."""
-    # Use cells3d (nuclei and membrane)
-    image = cells3d()
-    membrane = image[30, 0, :, :]
-    nuclei = image[30, 1, :, :]
+    membrane, nuclei = make_synthetic_membrane_nuclei(shape=(256, 256), seed=3)
 
     # Normalize
     membrane = membrane.astype(float) / membrane.max()

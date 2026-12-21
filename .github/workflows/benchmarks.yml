@@ -36,7 +36,7 @@ jobs:
       - name: Install package and benchmark dependencies
         run: |
           uv pip install --system .
-          uv pip install --system marimo matplotlib pandas pytest scikit-image pooch
+          uv pip install --system marimo matplotlib pandas pytest
 
       - name: Run synthetic benchmarks
         id: run_bench

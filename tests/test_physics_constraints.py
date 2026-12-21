@@ -1,8 +1,9 @@
 import numpy as np
 import pytest
-from skimage.data import cells3d
 
+from _test_data import make_synthetic_membrane_nuclei
 from picasso.unmixing import compute_unmixing_matrix
+
 
 # --- Helpers ---
 def add_poisson_noise(image: np.ndarray, seed: int = 42) -> np.ndarray:
@@ -14,20 +15,13 @@ def add_poisson_noise(image: np.ndarray, seed: int = 42) -> np.ndarray:
 
 
 def get_biological_structures() -> tuple[np.ndarray, np.ndarray]:
-    """Returns two distinct biological structures (e.g., membrane and nuclei) from cells3d."""
-    image = cells3d()
-    # image shape: (Z, C, Y, X)
-    # Take middle slice
-    z_mid = image.shape[0] // 2
-    membrane = image[z_mid, 0, :, :].astype(np.float64)
-    nuclei = image[z_mid, 1, :, :].astype(np.float64)
-    return membrane, nuclei
+    """Returns two distinct synthetic biological structures (membrane and nuclei)."""
+    return make_synthetic_membrane_nuclei(shape=(256, 256), seed=3)
+
 
 def get_perfectly_colocalized_structures() -> tuple[np.ndarray, np.ndarray]:
-    """Returns two perfectly colocalized biological structures."""
-    image = cells3d()
-    z_mid = image.shape[0] // 2
-    membrane = image[z_mid, 0, :, :].astype(np.float64)
+    """Returns two perfectly colocalized synthetic biological structures."""
+    membrane, _ = make_synthetic_membrane_nuclei(shape=(256, 256), seed=3)
     return membrane.copy(), membrane.copy()
 
 
