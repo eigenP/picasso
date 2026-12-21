@@ -32,7 +32,7 @@ if (!wheel) throw new Error("No picasso wheel in dist/; run `uv build --wheel` f
 pyodide.globals.set("WHEEL", `emfs:/repo/dist/${wheel}`);
 
 // Build a valid minimal uncompressed 4D (Z=2, C=2, Y=64, X=64) uint16 TIFF buffer
-// so we can exercise download_file_async (pyfetch) and skimage.io.imread offline.
+// so we can exercise download_file_async (pyfetch) and tifffile.imread offline.
 function makeSyntheticTiffBytes(z = 2, c = 2, y = 64, x = 64) {
   const numIfds = z * c;
   const pixelsPerPage = y * x;

@@ -4,7 +4,6 @@
 #     "marimo",
 #     "matplotlib",
 #     "numpy",
-#     "scikit-image",
 #     "tifffile",
 #     "picasso @ git+https://github.com/eigenP/picasso.git@master ; sys_platform != 'emscripten'",
 # ]
@@ -76,8 +75,8 @@ async def _(mo):
     def install_github():
         if in_wasm():
             import micropip
-            # also install transitive/runtime packages marimo may not detect
-            return micropip.install([GIT_URL, "scikit-image", "tifffile"])
+            # also install runtime packages marimo may not detect
+            return micropip.install([GIT_URL, "tifffile"])
         elif local_checkout():
             print("Using the local picasso checkout; not installing from GitHub.")
         else:
@@ -93,8 +92,9 @@ async def _(mo):
     _unmixing = importlib.import_module("picasso.unmixing")
     apply_unmixing_matrix = _unmixing.apply_unmixing_matrix
     compute_unmixing_matrix = _unmixing.compute_unmixing_matrix
+    img_as_float = _unmixing.img_as_float
     print("picasso imported from:", _picasso.__file__)
-    return apply_unmixing_matrix, compute_unmixing_matrix
+    return apply_unmixing_matrix, compute_unmixing_matrix, img_as_float
 
 
 @app.cell
@@ -103,7 +103,6 @@ def _():
     from matplotlib import pyplot as plt
     from matplotlib.axes import Axes
     from matplotlib.figure import Figure
-    from skimage.util import img_as_float
 
     def plot_two_images(im0: npt.NDArray, im1: npt.NDArray, *, title: str):
         fig, axes = plt.subplots(nrows=1, ncols=2)
@@ -120,7 +119,7 @@ def _():
         fig.tight_layout()
         return fig
 
-    return Axes, Figure, img_as_float, plot_two_images, plt
+    return Axes, Figure, plot_two_images, plt
 
 
 @app.cell
@@ -211,7 +210,7 @@ async def _(download_file_async):
 
 @app.cell
 def _(cells_path):
-    from skimage.io import imread
+    from tifffile import imread
 
     cells = imread(cells_path)
     return (cells,)
@@ -264,11 +263,8 @@ def _(fig_mixed):
 
 @app.cell
 def _(compute_unmixing_matrix, mixed):
-    from skimage.transform import downscale_local_mean
-
-    mixed_downscaled = downscale_local_mean(mixed, (1, 2, 2))
     mat_iters = compute_unmixing_matrix(
-        mixed_downscaled, verbose=True, return_iters=True
+        mixed, downscale=(2, 2), verbose=True, return_iters=True
     )
     unmixing_matrix = mat_iters[-1]
     print(unmixing_matrix)

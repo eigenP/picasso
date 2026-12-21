@@ -1,4 +1,4 @@
-"""Tests for WASM / Pyodide compatibility and the example marimo notebook."""
+"""Tests for WASM / Pyodide compatibility, pure-NumPy helpers, and the example notebook."""
 
 import ast
 import importlib.util
@@ -13,8 +13,8 @@ import picasso.unmixing as unmixing
 from picasso.unmixing import (
     _histogram1d_numpy,
     _histogram2d_numpy,
-    _img_as_float_numpy,
     compute_unmixing_matrix,
+    img_as_float,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -23,10 +23,6 @@ EXAMPLE_NB = REPO_ROOT / "examples" / "cells3d_synthetic_unmixing.py"
 
 def _has_fast_histogram() -> bool:
     return importlib.util.find_spec("fast_histogram") is not None
-
-
-def _has_skimage() -> bool:
-    return importlib.util.find_spec("skimage") is not None
 
 
 @pytest.mark.skipif(not _has_fast_histogram(), reason="fast_histogram not installed")
@@ -105,7 +101,6 @@ def test_histogram_fallbacks_flat_and_degenerate():
     assert _histogram2d_numpy(np.ones(10), np.ones(10), (4, 6), ((1.0, 1.0), (0.0, 1.0))).shape == (4, 6)
 
 
-@pytest.mark.skipif(not _has_skimage(), reason="scikit-image not installed")
 @pytest.mark.parametrize(
     "dtype",
     [
@@ -121,24 +116,39 @@ def test_histogram_fallbacks_flat_and_degenerate():
         np.float64,
     ],
 )
-def test_img_as_float_numpy_matches_skimage(dtype):
-    from skimage.util import img_as_float as sk_img_as_float
-
+def test_img_as_float_dtype_scaling(dtype):
     if dtype == np.bool_:
         arr = np.array([False, True, False, True], dtype=dtype)
+        expected_dtype = np.float64
+        expected = np.array([0.0, 1.0, 0.0, 1.0], dtype=np.float64)
     elif np.issubdtype(dtype, np.unsignedinteger):
         info = np.iinfo(dtype)
         arr = np.array([0, 1, info.max // 2, info.max], dtype=dtype)
+        expected_dtype = np.float64
+        expected = np.array(
+            [0.0, 1.0 / info.max, (info.max // 2) / info.max, 1.0], dtype=np.float64
+        )
     elif np.issubdtype(dtype, np.signedinteger):
         info = np.iinfo(dtype)
         arr = np.array([info.min, -1, 0, 1, info.max], dtype=dtype)
+        expected_dtype = np.float64
+        expected = np.array(
+            [-1.0, -1.0 / info.max, 0.0, 1.0 / info.max, 1.0], dtype=np.float64
+        )
     else:
         arr = np.array([-1.5, 0.0, 0.25, 1.0, 2.5], dtype=dtype)
+        expected_dtype = dtype
+        expected = arr
 
-    got = _img_as_float_numpy(arr)
-    exp = sk_img_as_float(arr)
-    assert got.dtype == exp.dtype
-    np.testing.assert_allclose(got, exp, rtol=1e-6, atol=1e-6)
+    got = img_as_float(arr)
+    assert got.dtype == expected_dtype
+    np.testing.assert_allclose(got, expected, rtol=1e-6, atol=1e-6)
+
+    if np.issubdtype(dtype, np.floating):
+        assert img_as_float(arr, force_copy=False) is arr
+        copied = img_as_float(arr, force_copy=True)
+        assert copied is not arr
+        np.testing.assert_array_equal(copied, arr)
 
 
 def test_compute_unmixing_matrix_matches_with_numpy_fallbacks(monkeypatch):
@@ -152,10 +162,29 @@ def test_compute_unmixing_matrix_matches_with_numpy_fallbacks(monkeypatch):
 
     monkeypatch.setattr(unmixing, "histogram1d", _histogram1d_numpy)
     monkeypatch.setattr(unmixing, "histogram2d", _histogram2d_numpy)
-    monkeypatch.setattr(unmixing, "img_as_float", _img_as_float_numpy)
     u_fallback = compute_unmixing_matrix(mixed, max_iters=60, quantile=0.0)
 
     np.testing.assert_allclose(u_fallback, u_default, atol=1e-3)
+
+
+def test_no_skimage_imports_in_src_or_examples():
+    targets = list((REPO_ROOT / "src" / "picasso").glob("*.py")) + list(
+        (REPO_ROOT / "examples").glob("*.py")
+    )
+    assert targets
+    bad = []
+    for path in targets:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name == "skimage" or alias.name.startswith("skimage."):
+                        bad.append(f"{path.name}: {alias.name}")
+            elif isinstance(node, ast.ImportFrom):
+                mod = node.module or ""
+                if mod == "skimage" or mod.startswith("skimage."):
+                    bad.append(f"{path.name}: {mod}")
+    assert not bad, f"Unexpected skimage imports found: {bad}"
 
 
 def _local_checkout_fn(path: Path):
@@ -205,6 +234,15 @@ def test_example_notebook_wasm_header_and_guards():
     assert "picasso @ git+https://github.com/eigenP/picasso.git@master ; sys_platform != 'emscripten'" in src
     assert "[tool.uv.sources]" not in src
 
+    # Ensure scikit-image is absent from PEP 723 header and micropip.install
+    header_match = re.search(r"# /// script\n(.*?)# ///", src, re.DOTALL)
+    assert header_match is not None
+    header = header_match.group(1)
+    assert "scikit-image" not in header
+    assert '"scikit-image"' not in src
+    assert "numpy==" not in header
+    assert "matplotlib==" not in header
+
     # Avoid missing custom CSS and non-CORS GitLab raw URL
     assert "/usr/local/_marimo/custom.css" not in src
     assert "gitlab.com/api/v4/projects/scikit-image%2Fdata/repository/files/cells3d.tif/raw?ref=master" in src
@@ -223,11 +261,3 @@ def test_example_notebook_wasm_header_and_guards():
             if mod == "picasso" or mod.startswith("picasso."):
                 bare_imports.append(mod)
     assert not bare_imports, f"Bare picasso imports found: {bare_imports}"
-
-    # Verify dependency lines in PEP 723 block don't pin old incompatible versions
-    header_match = re.search(r"# /// script\n(.*?)# ///", src, re.DOTALL)
-    assert header_match is not None
-    header = header_match.group(1)
-    assert "numpy==" not in header
-    assert "matplotlib==" not in header
-    assert "scikit-image==" not in header

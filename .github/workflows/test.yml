@@ -21,7 +21,7 @@ jobs:
       - name: Install dependencies
         run: |
           uv pip install --system .
-          uv pip install --system pytest scikit-image pooch
+          uv pip install --system pytest
       - name: Run tests
         run: python -m pytest tests/
 

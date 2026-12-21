@@ -1,23 +1,18 @@
 import numpy as np
-import pytest
-from skimage import data, img_as_float
-from picasso.spectra import standardize_spectra
+
+from _test_data import make_synthetic_membrane_nuclei
 from picasso.mixing import compute_theoretical_mixing_matrix
-from picasso.unmixing import compute_unmixing_matrix
+from picasso.spectra import standardize_spectra
+from picasso.unmixing import compute_unmixing_matrix, img_as_float
+
 
 def test_cells3d_constrained_unmixing():
     """
-    Test using skimage cells3d data to simulate real-world unmixing
-    with theoretical physics constraints.
+    Test using synthetic biological membrane/nuclei data to simulate real-world
+    unmixing with theoretical physics constraints.
     """
-    # Load 2-channel 3D image (membrane, nuclei)
-    try:
-        cells_3d = data.cells3d()
-    except Exception:
-        pytest.skip("Could not load skimage cells3d data")
-
-    # Just take one slice for speed, shape (2, 256, 256)
-    image = img_as_float(cells_3d[30])
+    membrane, nuclei = make_synthetic_membrane_nuclei(shape=(256, 256), seed=3)
+    image = img_as_float(np.stack([membrane, nuclei]))
 
     # Let's say we have two dyes:
     # Dye 1 (Membrane marker): peak 450nm
@@ -61,21 +56,13 @@ def test_cells3d_constrained_unmixing():
         theoretical_mixing_matrix=M_theo
     )
 
-    # The pure theory bounds:
-    # We expect unconstrained to over-unmix because it sees the extra artifact
-    # mixing as true mixing. The constrained version should be bounded by theory.
-
     # U[1, 0] represents unmixing of channel 0 out of channel 1.
     # It should be constrained by -M_theo[1, 0]
     expected_bound_10 = -M_theo[1, 0]
-    expected_bound_01 = -M_theo[0, 1]
 
     # Since we added positive artifact, the actual mixing is HIGHER than theory
     # Unconstrained should find a more negative value than the theoretical bound
     assert U_unconstrained[1, 0] < expected_bound_10
 
-    # Constrained should be bounded roughly by the theoretical bound.
-    # We use a one-sided inequality instead of strict equality because
-    # multiple iterations can accumulate slightly past the initial bound
-    # depending on step size dynamics, but it should still be strictly > than unconstrained.
+    # Constrained should be bounded roughly by the theoretical bound and strictly > unconstrained.
     assert U_constrained[1, 0] > U_unconstrained[1, 0]
